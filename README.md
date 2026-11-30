@@ -1,0 +1,138 @@
+# LightVPN
+
+[Русская версия](README.ru.md)
+
+A light, always-on VPN for macOS. The core is [mihomo](https://github.com/MetaCubeX/mihomo) (one binary, ~60 MB RAM).
+It runs as a system service and routes all of the Mac's traffic, Docker/Colima VMs included, through a TUN.
+A root guard keeps the core alive and can hold a kill switch. A menu bar icon (~14 MB) shows that the VPN works and
+which country you exit through. There is no window and no app to keep open.
+
+It was built to replace a GUI client that kept dropping. The goals: never run without the VPN, fail over between
+providers by itself, and survive a full disk or a memory squeeze.
+
+## Server selection
+
+`settings.json` (in `~/Library/Application Support/LightVPN/`, mode 0600) keeps the provider subscriptions in order
+and a ladder of countries (`tiers`). Each provider gets one rung per tier, plus a final `any` rung. For example:
+
+```
+Primary · Romania  →  Primary · near  →  Primary · any  →  Backup · Romania  →  Backup · near  →  Backup · any
+```
+
+- Put the primary provider's exit country first, so your accounts keep seeing one country.
+- `near` holds the countries close to it.
+- Inside a rung the fastest live node wins, because pings change all the time.
+- Rungs where a provider has no nodes are not created.
+
+The subscriptions are standard links (base64 or plain `vless://…` lists, or Clash YAML), refreshed hourly.
+
+**The primary rung is sticky.** Unless a rung is pinned, the guard points the traffic straight at the first rung and
+checks it every 10 s.
+- After 3 failed checks in a row (~30 s), the traffic goes to the **Auto** group. Auto walks the backup rungs top
+  down and takes the first live one.
+- After 3 good checks in a row, the traffic comes back to the first rung.
+- A single refused connection on the primary's entry server does not throw the traffic to another provider and
+  country.
+
+To pin a rung, use the menu's **Pin** or `lightvpn use "Backup · near"`. The pin is stored in `settings.json`
+(`pinned`), so it survives core restarts. To go back to automatic order, use **Auto** or `lightvpn use auto`.
+
+Exit countries in `exclude` are never used. The defaults are Russia, Hong Kong, China, Belarus and Iran, which many
+services (OpenAI, Anthropic, …) refuse, plus special-purpose nodes. On every REALITY node the client offers the
+post-quantum X25519MLKEM768 key share, as Chrome does; newer Xray servers expect it. The protocols are whatever mihomo
+speaks, including VLESS + REALITY with Vision or XHTTP.
+
+## Resilience: the guard and the kill switch
+
+The `com.lightvpn.guard` service (root, `lightvpn guard`) runs every 5 s. It:
+
+- **Holds the kill switch.** These are pf rules in the anchor `com.apple/lightvpn`. On physical interfaces, only
+  root processes (the core, Tailscale), the local network, DHCP and link-local traffic may go out. Everything else
+  goes only through the tunnel. If the core dies or the routes vanish, apps and VMs get no Internet instead of your
+  real address. Inbound connections and their replies are untouched (ssh, Tailscale Serve/Funnel).
+- **Keeps the traffic on the primary provider**, as described above.
+- **Restarts the core** if:
+  - it does not answer for 20 s;
+  - the route bypasses its tunnel (with no network at all it leaves the core alone);
+  - no node carries traffic for several minutes. Before restarting, it checks the nodes and refreshes the
+    subscriptions, then backs off up to 10 min.
+- **Keeps `config.good.yaml`**, the last config that carried traffic. If `config.yaml` is broken, the core starts
+  from it.
+
+launchd restarts both services (KeepAlive).
+
+To turn the kill switch on or off, use the menu item or `lightvpn killswitch on|off`. The guard applies it within 5 s.
+In testing, with the core killed there was no Internet at all for 11 s (no leak), then launchd brought the core back.
+
+**The guard tests itself.** When the rules first go on, it checks three things:
+- the core and Tailscale still get out;
+- an ordinary program (user `nobody`) gets out through the tunnel;
+- that program does not get out directly.
+
+If the rules cut off the core or the tunnel, the guard removes them for 10 min and writes `SELF-TEST FAILED` to
+`guard.log`.
+
+To remove the rules in an emergency:
+
+```
+sudo launchctl bootout system/com.lightvpn.guard; sudo /usr/local/lightvpn/killswitch-off.sh
+```
+
+To experiment with the rules, use `sudo scripts/test-killswitch.sh`. A launchd timer removes them unless you confirm
+with `touch /tmp/lightvpn-pf-ok`.
+
+## The icon
+
+- 🛡 and the exit country's flag: all good. Cloudflare measures the country through the tunnel.
+- ⚠️ red "no connection" or "core down": no node answers, or the core is not running.
+- 🛡! red with a country code: the Internet sees your home country (`homeCountry`, default `RU`), so the VPN is not
+  used.
+- ⏸ orange "no VPN": paused.
+
+The menu has Auto, Pin a rung, Check now, Update subscriptions, Pause, the kill switch, Add provider, and
+Open/Apply settings. The menu follows the system language (English or Russian).
+
+## CLI
+
+```
+lightvpn status                    where the traffic goes, rung delays, exit country, kill switch
+lightvpn add NAME URL [--direct] [--at N]   new provider (--direct: fetch its subscription without the VPN)
+lightvpn remove NAME | move NAME N
+lightvpn use auto | "Backup · near"         automatic (sticky primary) or pin a rung
+lightvpn pause | resume | update | check | gen
+lightvpn killswitch on | off
+```
+
+To change the country order, edit `tiers` in settings.json, then run `lightvpn gen` (or use **Apply settings** in
+the menu).
+
+## Install
+
+The build needs only the Command Line Tools (macOS 13+, Apple silicon).
+
+```
+scripts/fetch-mihomo.sh          # the core into vendor/ (pinned version, sha256 checked)
+scripts/build.sh                 # build/LightVPN.app
+sudo scripts/install.sh          # services, icon, /usr/local/bin/lightvpn (updates the same way)
+lightvpn add Primary https://… --direct; lightvpn add Backup https://…
+sudo scripts/activate.sh         # on: other VPNs disconnect (Tailscale stays), the core and the guard start
+sudo scripts/deactivate.sh       # off: core and guard stop, DNS restored, the disconnected VPNs reconnect
+```
+
+To uninstall: `sudo scripts/uninstall.sh [--purge]`. It also restores the network's DNS.
+
+### Where things are
+
+- `/usr/local/lightvpn/`: mihomo, the guard binary and the helper scripts. `core-run.sh` sets the system DNS to
+  1.1.1.1 where none is set, and the tunnel catches it.
+- `/Library/LaunchDaemons/com.lightvpn.{core,guard}.plist`: root, KeepAlive.
+- `~/Library/LaunchAgents/com.lightvpn.menubar.plist`: the icon.
+- Logs: `/Library/Logs/LightVPN/core.log` and `guard.log`, rotated by newsyslog (1 MB × 2, so they never fill the
+  disk).
+
+Tailscale (100.64/10), the local network and `*.ts.net` bypass the tunnel.
+
+## License
+
+MIT, see [LICENSE](LICENSE). mihomo is GPL-3.0. It is downloaded by `fetch-mihomo.sh` and is not part of this
+repository.

@@ -1,0 +1,271 @@
+import AppKit
+import Foundation
+
+// The menu bar icon. It only reads and steers the core through its local API; the core itself runs as a
+// LaunchDaemon and keeps working when this icon is closed.
+
+final class MenuBar: NSObject, NSMenuDelegate {
+    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    let menu = NSMenu()
+    let queue = DispatchQueue(label: "lightvpn.poll")
+    var settings: Settings = (try? Settings.load()) ?? .default
+    var status = Status()
+    var guardState = GuardState()
+    var exit: (country: String, ip: String)?
+    var exitNode: String?          // the node `exit` was measured through
+    var exitAt = Date.distantPast
+    var busy = false
+
+    override init() {
+        super.init()
+        menu.delegate = self
+        item.menu = menu
+        draw()
+        refresh()
+        Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.refresh() }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.exitAt = .distantPast
+            self?.refresh()
+        }
+    }
+
+    func refresh() {
+        guard !busy else { return }
+        busy = true
+        queue.async { [self] in
+            let s = (try? Settings.load()) ?? settings
+            let gs = GuardState.read()
+            var st = readStatus(s)
+            // subscriptions changed which countries exist: rebuild the ladder
+            if st.running, !st.loadedRungs.isEmpty, st.loadedRungs != rungs(s) {
+                if (try? writeConfig(s)) != nil, (try? API(settings: s).reload()) != nil { st = readStatus(s) }
+            }
+            var ex = exit, exNode = exitNode, exAt = exitAt
+            let healthy = st.running && (st.delay ?? 1) > 0
+            let stale = Date().timeIntervalSince(exAt) > (healthy ? 300 : 30)
+            if st.running && (stale || st.node != exNode) {
+                ex = exitCountry()
+                exNode = st.node
+                exAt = Date()
+            }
+            DispatchQueue.main.async { [self] in
+                settings = s
+                status = st
+                guardState = gs
+                exit = ex
+                exitNode = exNode
+                exitAt = exAt
+                busy = false
+                draw()
+            }
+        }
+    }
+
+    enum Look { case ok, paused, trouble, leak, off }
+
+    var look: Look {
+        if !status.running { return guardState.fresh ? .trouble : .off }   // core and guard both stopped: switched off
+        if status.mode == "direct" { return .paused }
+        if let e = exit, e.country == settings.homeCountryCode { return .leak }
+        if let d = status.delay, d == 0 { return .trouble }
+        return .ok
+    }
+
+    func draw() {
+        guard let b = item.button else { return }
+        let (symbol, title, tint): (String, String, NSColor?) = {
+            switch look {
+            case .ok: return ("lock.shield.fill", exit.map { flag($0.country) } ?? "", nil)
+            case .paused: return ("pause.circle", L("no VPN", "без VPN"), .systemOrange)
+            case .leak: return ("exclamationmark.shield.fill", settings.homeCountryCode, .systemRed)
+            case .trouble: return ("exclamationmark.triangle.fill", status.running ? L("no connection", "нет связи") : L("core down", "ядро не отвечает"), .systemRed)
+            case .off: return ("shield.slash", "", nil)
+            }
+        }()
+        let img = NSImage(systemSymbolName: symbol, accessibilityDescription: "LightVPN")
+        img?.isTemplate = true
+        b.image = img
+        b.imagePosition = .imageLeading
+        b.contentTintColor = tint
+        b.title = title.isEmpty ? "" : " " + title
+        b.toolTip = headline
+    }
+
+    var headline: String {
+        if !status.running { return guardState.fresh ? L("The VPN core does not answer", "Ядро VPN не отвечает") : L("LightVPN is off (sudo scripts/activate.sh)", "LightVPN выключен (sudo scripts/activate.sh)") }
+        let ms = status.delay.map { $0 > 0 ? "\($0) \(L("ms", "мс"))" : L("no answer", "не отвечает") } ?? L("checking", "проверяется")
+        let country = exit.map { "\(flag($0.country)) \(countryName($0.country))" } ?? L("exit country ?", "страна выхода ?")
+        return "\(country) · \(ms)"
+    }
+
+    // MARK: menu
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        func info(_ t: String) { let i = NSMenuItem(title: t, action: nil, keyEquivalent: ""); i.isEnabled = false; menu.addItem(i) }
+        func act(_ t: String, _ sel: Selector, _ obj: Any? = nil, on: Bool = false) -> NSMenuItem {
+            let i = NSMenuItem(title: t, action: sel, keyEquivalent: "")
+            i.target = self
+            i.representedObject = obj
+            i.state = on ? .on : .off
+            return i
+        }
+
+        if look == .paused { info(L("⚠️ Paused: traffic goes without the VPN", "⚠️ Пауза: трафик идёт без VPN")) }
+        if look == .leak { info(L("⚠️ The Internet sees \(countryName(settings.homeCountryCode)): the VPN is not used", "⚠️ Интернет видит \(countryName(settings.homeCountryCode)): VPN не используется")) }
+        info(headline)
+        if guardState.fresh {
+            info(guardState.killSwitch ? L("🔒 No Internet without the VPN (kill switch)", "🔒 Без VPN интернет закрыт (kill switch)") : L("🔓 Kill switch off", "🔓 Kill switch выключен"))
+            if !guardState.note.isEmpty { info(L("Guard: ", "Сторож: ") + localizedNote(guardState.note)) }
+        } else {
+            info(L("⚠️ The guard is not running: without the VPN traffic may go out directly", "⚠️ Сторож не запущен: без VPN трафик может уйти напрямую"))
+        }
+        if status.running {
+            info("\(status.rung ?? "?") → \((status.node ?? "?").components(separatedBy: " · ").last ?? "")")
+            if let e = exit { info(L("Exit IP: ", "IP выхода: ") + e.ip) }
+        } else if let e = status.error {
+            info(String(e.prefix(80)))
+        }
+        menu.addItem(.separator())
+
+        if status.running {
+            menu.addItem(act(L("Auto (by priority)", "Авто (по приоритету)"), #selector(pick(_:)), "Auto", on: settings.pinned == nil))
+            let pin = NSMenuItem(title: L("Pin", "Закрепить"), action: nil, keyEquivalent: "")
+            let sub = NSMenu()
+            for r in status.rungs where !r.empty {
+                let d = r.delay.map { $0 > 0 ? "\($0) \(L("ms", "мс"))" : "✕" } ?? "…"
+                sub.addItem(act("\(r.name)   \(d)", #selector(pick(_:)), r.name, on: settings.pinned == r.name))
+            }
+            pin.submenu = sub
+            menu.addItem(pin)
+            menu.addItem(.separator())
+            menu.addItem(act(L("Check now", "Проверить сейчас"), #selector(checkNow)))
+            menu.addItem(act(L("Update subscriptions", "Обновить подписки"), #selector(updateSubs)))
+            menu.addItem(status.mode == "direct" ? act(L("Resume VPN", "Включить VPN"), #selector(resume)) : act(L("Pause (no VPN)", "Пауза (без VPN)"), #selector(pause)))
+            menu.addItem(.separator())
+        }
+        menu.addItem(act(L("Kill switch: no Internet without the VPN", "Kill switch: без VPN интернет закрыт"), #selector(toggleKillSwitch), on: settings.killSwitchEnabled))
+        menu.addItem(act(L("Add provider…", "Добавить провайдера…"), #selector(addProvider)))
+        menu.addItem(act(L("Open settings", "Открыть настройки"), #selector(openSettings)))
+        menu.addItem(act(L("Apply settings", "Применить настройки"), #selector(applySettings)))
+        menu.addItem(.separator())
+        menu.addItem(act(L("Hide icon (the VPN keeps running)", "Скрыть значок (VPN продолжит работать)"), #selector(quit)))
+    }
+
+    func background(_ work: @escaping () throws -> Void) {
+        queue.async { [self] in
+            var err: Error?
+            do { try work() } catch { err = error }
+            DispatchQueue.main.async { [self] in
+                if let err { alert(L("Failed", "Не получилось"), "\(err)") }
+                exitAt = .distantPast
+                refresh()
+            }
+        }
+    }
+
+    var api: API { API(settings: settings) }
+
+    @objc func pick(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String else { return }
+        var s = settings
+        s.pinned = name == "Auto" ? nil : name
+        background { [self] in try s.save(); try api.select("VPN", name); api.flushFakeIP() }
+    }
+    @objc func checkNow() {
+        background { [self] in
+            for p in settings.providers where p.isEnabled { try? api.checkProvider(p.name) }
+            _ = try? api.groupDelay("Auto", url: settings.checkURL)
+        }
+    }
+    @objc func updateSubs() {
+        background { [self] in
+            for p in settings.providers where p.isEnabled {
+                do { try api.updateProvider(p.name) } catch { try fetchSubscription(p) }
+            }
+            try writeConfig(settings)
+            try api.reload()
+        }
+    }
+    @objc func pause() {
+        guard confirm(L("Let traffic go without the VPN?", "Пустить трафик без VPN?"), L("Everything goes out directly, from your real address. Back: “Resume VPN”.", "Всё пойдёт напрямую, с вашего настоящего адреса. Вернуть: «Включить VPN».")) else { return }
+        background { [self] in try api.setMode("direct") }
+    }
+    @objc func resume() { background { [self] in try api.setMode("rule") } }
+
+    @objc func toggleKillSwitch() {
+        var s = settings
+        s.killSwitch = !s.killSwitchEnabled
+        if s.killSwitchEnabled == false,
+           !confirm(L("Turn the kill switch off?", "Выключить kill switch?"), L("If the VPN fails, traffic will go out directly, from your real address.", "Если VPN упадёт, трафик пойдёт в интернет напрямую, с вашего настоящего адреса.")) { return }
+        background { try s.save() }
+    }
+
+    /// Always a text editor: the default app for .json may be anything (VPN clients register themselves for it).
+    @objc func openSettings() {
+        let textEdit = URL(fileURLWithPath: "/System/Applications/TextEdit.app")
+        NSWorkspace.shared.open([Paths.settings], withApplicationAt: textEdit, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    @objc func applySettings() {
+        background {
+            let s = try Settings.load()
+            try writeConfig(s)
+            try API(settings: s).reload()
+        }
+    }
+
+    @objc func addProvider() {
+        NSApp.activate(ignoringOtherApps: true)
+        let a = NSAlert()
+        a.messageText = L("New provider", "Новый провайдер")
+        a.informativeText = L("Subscription link (https://…). It goes last in the backup order.", "Ссылка на подписку (https://…). Он встанет последним в очереди резервов.")
+        let name = NSTextField(frame: NSRect(x: 0, y: 56, width: 320, height: 24)); name.placeholderString = L("Name, e.g. Backup", "Название, например Резерв")
+        let url = NSTextField(frame: NSRect(x: 0, y: 28, width: 320, height: 24)); url.placeholderString = "https://…/sub/…"
+        let direct = NSButton(checkboxWithTitle: L("Download the subscription without the VPN", "Скачивать подписку без VPN"), target: nil, action: nil); direct.frame = NSRect(x: 0, y: 0, width: 320, height: 22)
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 82))
+        [name, url, direct].forEach(box.addSubview)
+        a.accessoryView = box
+        a.addButton(withTitle: L("Add", "Добавить"))
+        a.addButton(withTitle: L("Cancel", "Отмена"))
+        a.window.initialFirstResponder = name
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        let n = name.stringValue.trimmingCharacters(in: .whitespaces), u = url.stringValue.trimmingCharacters(in: .whitespaces)
+        guard !n.isEmpty, u.hasPrefix("http") else { alert(L("Not added", "Не добавлено"), L("A name and an https://… link are needed", "Нужны название и ссылка https://…")); return }
+        let viaDirect = direct.state == .on
+        background {
+            var s = (try? Settings.load()) ?? .default
+            s.providers.removeAll { $0.name == n }
+            var p = Provider(name: n, url: u)
+            if viaDirect { p.fetch = "direct" }
+            s.providers.append(p)
+            try s.save()
+            try writeConfig(s)
+            try API(settings: s).reload()
+        }
+    }
+
+    @objc func quit() { NSApp.terminate(nil) }
+
+    func alert(_ title: String, _ text: String) {
+        NSApp.activate(ignoringOtherApps: true)
+        let a = NSAlert(); a.messageText = title; a.informativeText = text; a.runModal()
+    }
+
+    func confirm(_ title: String, _ text: String) -> Bool {
+        NSApp.activate(ignoringOtherApps: true)
+        let a = NSAlert(); a.messageText = title; a.informativeText = text
+        a.addButton(withTitle: L("Yes", "Да")); a.addButton(withTitle: L("Cancel", "Отмена"))
+        return a.runModal() == .alertFirstButtonReturn
+    }
+}
+
+var menuBar: MenuBar?
+
+func runMenuBar() -> Never {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    menuBar = MenuBar()
+    app.run()
+    exit(0)
+}
