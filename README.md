@@ -10,6 +10,8 @@ which country you exit through. There is no window and no app to keep open.
 It was built to replace a GUI client that kept dropping. The goals: never run without the VPN, fail over between
 providers by itself, and survive a full disk or a memory squeeze.
 
+<p align="center"><img src="docs/menu-en.png" width="363" alt="The LightVPN menu"></p>
+
 ## Server selection
 
 `settings.json` (in `~/Library/Application Support/LightVPN/`, mode 0600) keeps the provider subscriptions in order
@@ -90,7 +92,8 @@ with `touch /tmp/lightvpn-pf-ok`.
 - ⏸ orange "no VPN": paused.
 
 The menu has Auto, Pin a rung, Check now, Update subscriptions, Pause, the kill switch, Add provider, and
-Open/Apply settings. The menu follows the system language (English or Russian).
+Open/Apply settings. The menu follows the system language (English or Russian). For the pictures above, run the icon with
+`LIGHTVPN_SCREENSHOT=1`: providers show as Primary/Backup and the exit IP is masked.
 
 ## CLI
 

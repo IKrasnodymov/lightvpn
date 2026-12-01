@@ -15,6 +15,10 @@ final class MenuBar: NSObject, NSMenuDelegate {
     var exitNode: String?          // the node `exit` was measured through
     var exitAt = Date.distantPast
     var busy = false
+    /// LIGHTVPN_SCREENSHOT=1 (for the README's pictures): providers show as Primary/Backup, the exit IP is masked and
+    /// the menu opens by itself once the exit country is known.
+    let screenshotMode = ProcessInfo.processInfo.environment["LIGHTVPN_SCREENSHOT"] != nil
+    var screenshotOpened = false
 
     override init() {
         super.init()
@@ -57,6 +61,10 @@ final class MenuBar: NSObject, NSMenuDelegate {
                 exitAt = exAt
                 busy = false
                 draw()
+                if screenshotMode, !screenshotOpened, exit != nil {
+                    screenshotOpened = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [self] in item.button?.performClick(nil) }
+                }
             }
         }
     }
@@ -98,6 +106,16 @@ final class MenuBar: NSObject, NSMenuDelegate {
         return "\(country) · \(ms)"
     }
 
+    /// Provider names as the screenshots show them.
+    func anon(_ s: String) -> String {
+        guard screenshotMode else { return s }
+        var out = s
+        for (i, p) in settings.providers.enumerated() {
+            out = out.replacingOccurrences(of: p.name, with: i == 0 ? "Primary" : i == 1 ? "Backup" : "Backup \(i)")
+        }
+        return out
+    }
+
     // MARK: menu
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -121,8 +139,9 @@ final class MenuBar: NSObject, NSMenuDelegate {
             info(L("⚠️ The guard is not running: without the VPN traffic may go out directly", "⚠️ Сторож не запущен: без VPN трафик может уйти напрямую"))
         }
         if status.running {
-            info("\(status.rung ?? "?") → \((status.node ?? "?").components(separatedBy: " · ").last ?? "")")
-            if let e = exit { info(L("Exit IP: ", "IP выхода: ") + e.ip) }
+            let node = screenshotMode ? exit.map { countryName($0.country) } ?? "?" : (status.node ?? "?").components(separatedBy: " · ").last ?? ""
+            info("\(anon(status.rung ?? "?")) → \(node)")
+            if let e = exit { info(L("Exit IP: ", "IP выхода: ") + (screenshotMode ? "•••.•••.•••.•••" : e.ip)) }
         } else if let e = status.error {
             info(String(e.prefix(80)))
         }
@@ -134,7 +153,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
             let sub = NSMenu()
             for r in status.rungs where !r.empty {
                 let d = r.delay.map { $0 > 0 ? "\($0) \(L("ms", "мс"))" : "✕" } ?? "…"
-                sub.addItem(act("\(r.name)   \(d)", #selector(pick(_:)), r.name, on: settings.pinned == r.name))
+                sub.addItem(act("\(anon(r.name))   \(d)", #selector(pick(_:)), r.name, on: settings.pinned == r.name))
             }
             pin.submenu = sub
             menu.addItem(pin)
