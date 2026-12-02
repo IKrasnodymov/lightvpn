@@ -70,6 +70,34 @@ the core daily.
 A site that goes direct sees your real address, and your ISP sees which site it is. An app excluded this way can
 still see that a VPN is on.
 
+## Android
+
+The same setup works on an Android phone through [Clash Meta for Android](https://github.com/MetaCubeX/ClashMetaForAndroid)
+(CMFA, the mihomo team's client, on the same core version) or FlClash. LightVPN does not run there itself: the Mac
+exports a profile with the same providers, country ladder, exclusions and split routing.
+
+1. On the Mac: menu → **Set up Android (QR code)…**, or `lightvpn export android --qr` in a terminal. It serves the
+   profile on the local network at a one-off link and shows it as a QR code.
+2. With the phone on the same Wi-Fi, scan the code. In CMFA: Profiles → + → URL, paste the link. Or open the link in the
+   browser and import the downloaded `lightvpn.yaml` as a file.
+3. In Android's settings → Network → VPN → CMFA, turn on **Always-on VPN** and **Block connections without VPN**.
+   That is Android's own kill switch.
+
+The link lives while the window is open, or 10 minutes in the terminal. It is plain HTTP on the local network with a
+random 128-bit path, and the profile inside holds your subscription links, so do not post it anywhere. To get a file
+instead, run `lightvpn export android [FILE]` (mode 0600) and copy it by cable.
+
+How it differs on the phone:
+- There is no guard, so the primary rung is not sticky. Auto is mihomo's plain fallback, so a flaky primary entry can
+  move the traffic to the backup for a minute or two.
+- Checks run less often and only while the VPN is in use (nodes every 5 min, Auto every 2 min, `lazy`), to save the
+  battery.
+- Split routing takes Android package names from `split.androidApps`, e.g. `["com.vkontakte.android",
+  "ru.sberbankmobile"]`. Their traffic goes through the client but leaves directly. CMFA's own **Access control** can
+  also keep apps out of the VPN entirely. Either way, an app can still see that a VPN is on.
+- CMFA downloads the subscriptions and the lists when it imports the profile. FlClash fetches them on its first start;
+  if the backup shows no servers then, update the providers once by hand.
+
 ## Resilience: the guard and the kill switch
 
 The `com.lightvpn.guard` service (root, `lightvpn guard`) runs every 5 s. It:
@@ -117,7 +145,7 @@ with `touch /tmp/lightvpn-pf-ok`.
   used.
 - ⏸ orange "no VPN": paused.
 
-The menu has Auto, Pin a rung, Check now, Update subscriptions, Pause, the kill switch, split routing, Add provider, and
+The menu has Auto, Pin a rung, Check now, Update subscriptions, Pause, the kill switch, split routing, Add provider, Set up Android, and
 Open/Apply settings. The menu follows the system language (English or Russian). For the pictures above, run the icon with
 `LIGHTVPN_SCREENSHOT=1`: providers show as Primary/Backup and the exit IP is masked.
 
@@ -131,6 +159,7 @@ lightvpn use auto | "Backup · near"         automatic (sticky primary) or pin a
 lightvpn pause | resume | update | check | gen
 lightvpn killswitch on | off
 lightvpn split on | off                     home country direct, the rest through the VPN
+lightvpn export android [FILE] | --qr       the profile for Clash Meta for Android / FlClash
 ```
 
 To change the country order, edit `tiers` in settings.json, then run `lightvpn gen` (or use **Apply settings** in

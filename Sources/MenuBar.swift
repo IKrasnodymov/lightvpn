@@ -166,6 +166,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
         menu.addItem(act(L("Kill switch: no Internet without the VPN", "Kill switch: без VPN интернет закрыт"), #selector(toggleKillSwitch), on: settings.killSwitchEnabled))
         menu.addItem(act("\(flag(settings.homeCountryCode)) \(countryName(settings.homeCountryCode)): " + L("its sites and apps go direct", "сайты и приложения напрямую"), #selector(toggleSplit), on: settings.splitEnabled))
         menu.addItem(act(L("Add provider…", "Добавить провайдера…"), #selector(addProvider)))
+        menu.addItem(act(L("Set up Android (QR code)…", "Настроить Android (QR-код)…"), #selector(exportAndroid)))
         menu.addItem(act(L("Open settings", "Открыть настройки"), #selector(openSettings)))
         menu.addItem(act(L("Apply settings", "Применить настройки"), #selector(applySettings)))
         menu.addItem(.separator())
@@ -227,6 +228,52 @@ final class MenuBar: NSObject, NSMenuDelegate {
         sp.enabled = !s.splitEnabled
         s.split = sp
         background { try s.save(); try writeConfig(s); try API(settings: s).reload() }
+    }
+
+    /// The Android profile over the local network: a QR code with a one-off link, alive while the window is open.
+    @objc func exportAndroid() {
+        let s = settings
+        queue.async { [self] in
+            let made = Result(catching: { () throws -> ProfileServer in
+                guard !s.providers.filter(\.isEnabled).isEmpty else { throw LVError(L("No providers yet", "Провайдеров пока нет")) }
+                guard let host = lanAddress() else { throw LVError(L("No local network (Wi-Fi or Ethernet)", "Нет локальной сети (Wi-Fi или Ethernet)")) }
+                return try ProfileServer(body: androidProfile(s), host: host)
+            })
+            DispatchQueue.main.async { [self] in
+                guard case .success(let srv) = made else {
+                    if case .failure(let e) = made { alert(L("Failed", "Не получилось"), "\(e)") }
+                    return
+                }
+                NSApp.activate(ignoringOtherApps: true)
+                let a = NSAlert()
+                a.messageText = L("Set up Android", "Настройка Android")
+                a.informativeText = L("""
+                    With the phone on the same network, scan the code. In Clash Meta for Android: Profiles → + → URL, paste \
+                    the link; or open it in the browser and import the downloaded file (FlClash takes it too). Then turn on \
+                    Always-on VPN and Block connections without VPN in Android's VPN settings.
+
+                    The link works while this window is open. It carries your subscription links: do not post it anywhere.
+                    """, """
+                    Телефон в той же сети: отсканируйте код. В Clash Meta for Android: Профили → + → URL, вставьте ссылку; \
+                    или откройте её в браузере и импортируйте скачанный файл (FlClash тоже его берёт). Потом в настройках VPN \
+                    Android включите «Постоянный VPN» и «Блокировать соединения без VPN».
+
+                    Ссылка работает, пока открыто это окно. В ней ваши подписки: никуда её не публикуйте.
+                    """)
+                let image = NSImageView(image: qrNSImage(srv.url) ?? NSImage())
+                image.frame = NSRect(x: 20, y: 44, width: 260, height: 260)
+                let link = NSTextField(wrappingLabelWithString: srv.url)
+                link.isSelectable = true
+                link.font = .monospacedSystemFont(ofSize: 10, weight: .regular)
+                link.frame = NSRect(x: 0, y: 0, width: 300, height: 40)
+                let box = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 304))
+                box.addSubview(image); box.addSubview(link)
+                a.accessoryView = box
+                a.addButton(withTitle: L("Done", "Готово"))
+                a.runModal()
+                srv.stop()
+            }
+        }
     }
 
     /// Always a text editor: the default app for .json may be anything (VPN clients register themselves for it).

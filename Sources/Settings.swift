@@ -22,6 +22,8 @@ struct Split: Codable {
     var domains: [String]? = nil
     /// Mac apps whose traffic goes direct, by bundle name: "Yandex" matches /Yandex.app/ and its helper processes.
     var apps: [String]? = nil
+    /// The same for the Android export, by package name: "com.vkontakte.android".
+    var androidApps: [String]? = nil
     /// Domain suffixes that always go through the VPN, even when they match the direct lists.
     var vpn: [String]? = nil
 }

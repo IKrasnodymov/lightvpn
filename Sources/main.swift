@@ -16,6 +16,11 @@ lightvpn — a tiny VPN on mihomo (the core runs as the LaunchDaemon com.lightvp
   lightvpn pause | resume    traffic without the VPN (mode direct) / back through it
   lightvpn killswitch on|off without the VPN no Internet (the guard applies it within 5 s; no sudo needed)
   lightvpn split on|off      the home country's sites, addresses and apps go direct, the rest through the VPN
+  lightvpn export android [FILE]
+                             the same setup as a profile for Clash Meta for Android / FlClash (default FILE:
+                             android.yaml next to settings.json; it holds the subscription links)
+  lightvpn export android --qr
+                             serve it on the local network for 10 min and print a QR code for the phone
   lightvpn update            re-download every subscription now
   lightvpn check             health-check every node now
   lightvpn gen [--no-reload] write config.yaml from settings.json and reload the core
@@ -154,6 +159,31 @@ case "split":
     s.split = sp
     regen(s)
     print(args[1] == "on" ? "split on: \(s.homeCountryCode) sites and addresses go direct, the rest through the VPN" : "split off: everything through the VPN")
+case "export":
+    guard args.count >= 2, args[1] == "android" else { die("lightvpn export android [FILE | --qr]") }
+    let s = loadOrDie()
+    if s.providers.filter(\.isEnabled).isEmpty { die("no providers yet: lightvpn add NAME URL") }
+    if args.contains("--qr") {
+        guard let host = lanAddress() else { die("no local network address (Wi-Fi or Ethernet) to serve the profile on") }
+        setvbuf(stdout, nil, _IOLBF, 0)   // it never exits normally: print line by line, also into a pipe
+        do {
+            let srv = try ProfileServer(body: androidProfile(s), host: host)
+            srv.onDownload = { print("downloaded by \($0)") }
+            print(qrTerminal(srv.url))
+            print(srv.url)
+            print("""
+
+            Phone on the same network: scan the code, then in Clash Meta for Android: Profiles → + → URL (paste the link),
+            or open it in the browser and import the downloaded lightvpn.yaml as a file. FlClash takes the same.
+            Serving for 10 min, Ctrl-C stops it. The link carries your subscription links: do not post it anywhere.
+            """)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 600) { exit(0) }
+            dispatchMain()
+        } catch { die("\(error)") }
+    }
+    let out = args.count >= 3 ? URL(fileURLWithPath: args[2]) : Paths.home.appendingPathComponent("android.yaml")
+    do { try writeAndroidProfile(s, to: out) } catch { die("\(error)") }
+    print("wrote \(out.path) (mode 0600: it holds the subscription links; move it to the phone by cable, not through a cloud)")
 case "gen":
     regen(loadOrDie(), reload: !args.contains("--no-reload"))
 case "init":
