@@ -18,6 +18,8 @@ as_user mkdir -p "$home/providers"; chmod 700 "$home"
 mkdir -p /usr/local/lightvpn /usr/local/bin /Library/Logs/LightVPN
 install -o root -g wheel -m 755 $src/vendor/mihomo /usr/local/lightvpn/mihomo
 install -o root -g wheel -m 755 $src/scripts/core-run.sh $src/scripts/restore-dns.sh $src/scripts/killswitch-off.sh /usr/local/lightvpn/
+# the menu's Turn off / Turn on / Uninstall run these with the administrator password
+install -o root -g wheel -m 755 $src/scripts/activate.sh $src/scripts/deactivate.sh $src/scripts/uninstall.sh /usr/local/lightvpn/
 install -o root -g wheel -m 755 $src/build/LightVPN.app/Contents/MacOS/lightvpn /usr/local/lightvpn/lightvpn
 ln -sf /Applications/LightVPN.app/Contents/MacOS/lightvpn /usr/local/bin/lightvpn
 for d in core guard; do

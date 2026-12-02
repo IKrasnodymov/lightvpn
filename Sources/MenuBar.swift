@@ -170,6 +170,10 @@ final class MenuBar: NSObject, NSMenuDelegate {
         menu.addItem(act(L("Open settings", "Открыть настройки"), #selector(openSettings)))
         menu.addItem(act(L("Apply settings", "Применить настройки"), #selector(applySettings)))
         menu.addItem(.separator())
+        menu.addItem(status.running || guardState.fresh
+            ? act(L("Turn LightVPN off…", "Выключить LightVPN…"), #selector(turnOff))
+            : act(L("Turn LightVPN on…", "Включить LightVPN…"), #selector(turnOn)))
+        menu.addItem(act(L("Uninstall LightVPN…", "Удалить LightVPN…"), #selector(uninstall)))
         menu.addItem(act(L("Hide icon (the VPN keeps running)", "Скрыть значок (VPN продолжит работать)"), #selector(quit)))
     }
 
@@ -321,6 +325,43 @@ final class MenuBar: NSObject, NSMenuDelegate {
     }
 
     @objc func quit() { NSApp.terminate(nil) }
+
+    /// Runs one of the scripts install.sh put in /usr/local/lightvpn as root; macOS asks for the administrator password.
+    /// Returns false when the user cancelled the password dialog.
+    @discardableResult
+    func asAdmin(_ script: String, _ args: String = "") -> Bool {
+        let path = "/usr/local/lightvpn/" + script
+        guard FileManager.default.isExecutableFile(atPath: path) else {
+            alert(L("Failed", "Не получилось"), L("\(path) is missing: update LightVPN with sudo scripts/install.sh", "Нет \(path): обновите LightVPN командой sudo scripts/install.sh"))
+            return false
+        }
+        var err: NSDictionary?
+        NSAppleScript(source: "do shell script \"SUDO_USER=\(NSUserName()) \(path) \(args)\" with administrator privileges")?.executeAndReturnError(&err)
+        if let err {
+            if (err[NSAppleScript.errorNumber] as? Int) == -128 { return false }   // cancelled
+            alert(L("Failed", "Не получилось"), "\(err[NSAppleScript.errorMessage] ?? err)")
+            return false
+        }
+        exitAt = .distantPast
+        refresh()
+        return true
+    }
+
+    @objc func turnOff() {
+        guard confirm(L("Turn LightVPN off?", "Выключить LightVPN?"),
+                      L("The core, the guard and the kill switch stop; traffic goes out directly, from your real address. The VPNs LightVPN disconnected come back. On again: “Turn LightVPN on”.",
+                        "Ядро, сторож и kill switch остановятся, трафик пойдёт напрямую, с вашего настоящего адреса. Отключённые LightVPN VPN подключатся обратно. Включить снова — «Включить LightVPN».")) else { return }
+        asAdmin("deactivate.sh")
+    }
+
+    @objc func turnOn() { asAdmin("activate.sh") }
+
+    @objc func uninstall() {
+        guard confirm(L("Uninstall LightVPN?", "Удалить LightVPN?"),
+                      L("The services, the app and the kill switch are removed and the DNS goes back to the network. Your settings (the subscriptions) stay in ~/Library/Application Support/LightVPN.",
+                        "Службы, приложение и kill switch удалятся, DNS вернётся к настройкам сети. Настройки (подписки) останутся в ~/Library/Application Support/LightVPN.")) else { return }
+        asAdmin("uninstall.sh")
+    }
 
     func alert(_ title: String, _ text: String) {
         NSApp.activate(ignoringOtherApps: true)

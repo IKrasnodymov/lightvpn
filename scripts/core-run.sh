@@ -17,4 +17,6 @@ if ! /usr/local/lightvpn/mihomo -t -d "$home" -f "$cfg" >/dev/null 2>&1 && [[ -f
   echo "$(date '+%F %T') config.yaml does not parse, running config.good.yaml" >&2
   cfg="$home/config.good.yaml"
 fi
+# IPv6 in the tunnel even when the Mac has no IPv6 address yet (mihomo checks only at start; Wi-Fi may bring one later)
+export SKIP_SYSTEM_IPV6_CHECK=1
 exec /usr/local/lightvpn/mihomo -d "$home" -f "$cfg"

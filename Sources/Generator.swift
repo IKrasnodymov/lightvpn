@@ -207,10 +207,13 @@ func generate(_ s: Settings, secret: String, for target: Target = .mac) -> Strin
 
         """
     }
+    // ipv6: with it off mihomo leaves IPv6 out of its TUN, and every app that dials IPv6 itself (Telegram's built-in
+    // addresses, its own DNS) goes straight out of the network card, past the VPN. On: IPv6 goes into the tunnel and
+    // the rules like IPv4 (the DNS still answers IPv4 only, so ordinary apps keep using IPv4).
     y += """
     mode: rule
     log-level: warning
-    ipv6: false
+    ipv6: \(mac ? "true" : "false")
     unified-delay: true
     tcp-concurrent: true
     find-process-mode: \(splitApps(s, for: target).isEmpty ? "off" : "strict")
@@ -247,6 +250,8 @@ func generate(_ s: Settings, secret: String, for target: Target = .mac) -> Strin
             - 172.16.0.0/12
             - 192.168.0.0/16
             - 169.254.0.0/16
+            - fc00::/7           # Tailscale and local IPv6
+            - fe80::/10
 
 
         """

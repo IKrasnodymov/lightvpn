@@ -145,8 +145,8 @@ with `touch /tmp/lightvpn-pf-ok`.
   used.
 - ⏸ orange "no VPN": paused.
 
-The menu has Auto, Pin a rung, Check now, Update subscriptions, Pause, the kill switch, split routing, Add provider, Set up Android, and
-Open/Apply settings. The menu follows the system language (English or Russian). For the pictures above, run the icon with
+The menu has Auto, Pin a rung, Check now, Update subscriptions, Pause, the kill switch, split routing, Add provider, Set up Android,
+Open/Apply settings, Turn LightVPN off/on and Uninstall. The menu follows the system language (English or Russian). For the pictures above, run the icon with
 `LIGHTVPN_SCREENSHOT=1`: providers show as Primary/Backup and the exit IP is masked.
 
 ## CLI
@@ -178,7 +178,10 @@ sudo scripts/activate.sh         # on: other VPNs disconnect (Tailscale stays), 
 sudo scripts/deactivate.sh       # off: core and guard stop, DNS restored, the disconnected VPNs reconnect
 ```
 
-To uninstall: `sudo scripts/uninstall.sh [--purge]`. It also restores the network's DNS.
+To turn it off, use the menu's **Turn LightVPN off…**; to remove it, use **Uninstall LightVPN…**. Both ask for the
+administrator password, since the core and the guard are system services: dragging the app to the Trash does not
+remove them. From a terminal: `sudo scripts/deactivate.sh`, or `sudo scripts/uninstall.sh [--purge]`
+(`--purge` also deletes the settings). Uninstalling restores the network's DNS.
 
 ### Where things are
 
@@ -189,7 +192,14 @@ To uninstall: `sudo scripts/uninstall.sh [--purge]`. It also restores the networ
 - Logs: `/Library/Logs/LightVPN/core.log` and `guard.log`, rotated by newsyslog (1 MB × 2, so they never fill the
   disk).
 
-Tailscale (100.64/10), the local network and `*.ts.net` bypass the tunnel.
+Tailscale (100.64/10), the local network and `*.ts.net` bypass the tunnel. IPv6 goes into the tunnel too (except local
+and Tailscale addresses), so apps that dial IPv6 themselves, like Telegram, cannot slip past the VPN; the DNS answers
+with IPv4 addresses only.
+
+### Something does not work
+
+Run `scripts/diagnose.sh` (no sudo). It prints the services, routes, DNS, other VPNs and system proxies, and test
+connections, without the subscription links.
 
 ## License
 
