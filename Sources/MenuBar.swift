@@ -164,6 +164,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
             menu.addItem(.separator())
         }
         menu.addItem(act(L("Kill switch: no Internet without the VPN", "Kill switch: без VPN интернет закрыт"), #selector(toggleKillSwitch), on: settings.killSwitchEnabled))
+        menu.addItem(act("\(flag(settings.homeCountryCode)) \(countryName(settings.homeCountryCode)): " + L("its sites and apps go direct", "сайты и приложения напрямую"), #selector(toggleSplit), on: settings.splitEnabled))
         menu.addItem(act(L("Add provider…", "Добавить провайдера…"), #selector(addProvider)))
         menu.addItem(act(L("Open settings", "Открыть настройки"), #selector(openSettings)))
         menu.addItem(act(L("Apply settings", "Применить настройки"), #selector(applySettings)))
@@ -218,6 +219,14 @@ final class MenuBar: NSObject, NSMenuDelegate {
         if s.killSwitchEnabled == false,
            !confirm(L("Turn the kill switch off?", "Выключить kill switch?"), L("If the VPN fails, traffic will go out directly, from your real address.", "Если VPN упадёт, трафик пойдёт в интернет напрямую, с вашего настоящего адреса.")) { return }
         background { try s.save() }
+    }
+
+    @objc func toggleSplit() {
+        var s = settings
+        var sp = s.split ?? Split()
+        sp.enabled = !s.splitEnabled
+        s.split = sp
+        background { try s.save(); try writeConfig(s); try API(settings: s).reload() }
     }
 
     /// Always a text editor: the default app for .json may be anything (VPN clients register themselves for it).

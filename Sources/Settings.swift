@@ -14,6 +14,18 @@ struct Provider: Codable {
     var fetchVia: String { fetch ?? "vpn" }
 }
 
+/// Split routing: the home country's sites, addresses and chosen apps go out directly (from your real address),
+/// everything else through the VPN. Off by default.
+struct Split: Codable {
+    var enabled: Bool? = nil
+    /// More domain suffixes that go direct, e.g. "example.com" (the home country's list is built in).
+    var domains: [String]? = nil
+    /// Mac apps whose traffic goes direct, by bundle name: "Yandex" matches /Yandex.app/ and its helper processes.
+    var apps: [String]? = nil
+    /// Domain suffixes that always go through the VPN, even when they match the direct lists.
+    var vpn: [String]? = nil
+}
+
 /// A rung of the country ladder: inside each provider the nodes are tried rung by rung, the fastest node of a rung wins.
 struct Tier: Codable {
     var name: String
@@ -39,6 +51,9 @@ struct Settings: Codable {
     var homeCountryCode: String { (homeCountry ?? "RU").uppercased() }
     /// A rung pinned from the menu or `lightvpn use`; nil = automatic (the guard keeps the first rung while it holds).
     var pinned: String? = nil
+    /// Split routing (see Split).
+    var split: Split? = nil
+    var splitEnabled: Bool { split?.enabled ?? false }
     var killSwitchEnabled: Bool { killSwitch ?? true }
     var pqKeyShareEnabled: Bool { pqKeyShare ?? true }
 
@@ -70,6 +85,7 @@ enum Paths {
     static var config: URL { home.appendingPathComponent("config.yaml") }
     static var secret: URL { home.appendingPathComponent("secret") }
     static var providers: URL { home.appendingPathComponent("providers") }
+    static var rules: URL { home.appendingPathComponent("rules") }
 }
 
 extension Settings {

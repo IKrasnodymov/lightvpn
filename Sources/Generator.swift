@@ -7,7 +7,8 @@ import Foundation
 //   <provider 1> · <tier 1> ... <provider 1> · <tier n>, <provider 1> · any,
 //   <provider 2> · <tier 1> ... and so on.
 // Every rung is a url-test group (its fastest live node). An empty rung holds only REJECT, so it fails its check and is
-// skipped: there is no path to DIRECT anywhere, the Mac never goes out without the VPN unless the user pauses it.
+// skipped: there is no path to DIRECT anywhere, the Mac never goes out without the VPN unless the user pauses it
+// or turns on split routing (then the home country's sites, addresses and chosen apps go direct, see splitRules).
 // "VPN" is the selector the rules use: Auto by default, or any rung pinned from the menu.
 
 let countryFlags: [String: String] = [
@@ -46,6 +47,66 @@ func q(_ s: String) -> String {
         }
     }
     return out + "\""
+}
+
+// Split routing lists, from MetaCubeX/meta-rules-dat: the home country's sites (geosite category-<cc>, not every
+// country has one) and addresses (geoip <cc>). Fetched by `lightvpn gen`, then kept fresh by the core daily.
+let ruleListBase = "https://github.com/MetaCubeX/meta-rules-dat/raw/meta/geo/"
+
+struct RuleList {
+    let name: String, behavior: String, url: String
+    var file: URL { Paths.rules.appendingPathComponent(name + ".mrs") }
+}
+
+func splitLists(_ s: Settings) -> [RuleList] {
+    let cc = s.homeCountryCode.lowercased()
+    return [RuleList(name: "home-sites", behavior: "domain", url: ruleListBase + "geosite/category-\(cc).mrs"),
+            RuleList(name: "home-ips", behavior: "ipcidr", url: ruleListBase + "geoip/\(cc).mrs")]
+}
+
+/// Domain suffixes as written in settings: "example.com", ".example.com" or "+.example.com"; nothing a rule can't hold.
+func cleanSuffixes(_ list: [String]?) -> [String] {
+    (list ?? []).map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+        .map { $0.hasPrefix("+.") ? String($0.dropFirst(2)) : $0.hasPrefix(".") ? String($0.dropFirst()) : $0 }
+        .filter { !$0.isEmpty && !$0.contains(",") && !$0.contains(" ") }
+}
+
+/// The home country's top-level domains: its ccTLD, plus .su and .рф for Russia.
+func homeTLDs(_ cc: String) -> [String] { cc == "RU" ? ["ru", "su", "xn--p1ai"] : [cc.lowercased()] }
+
+func splitApps(_ s: Settings) -> [String] {
+    guard s.splitEnabled else { return [] }
+    return (s.split?.apps ?? []).map { $0.trimmingCharacters(in: .whitespaces) }
+        .map { $0.hasSuffix(".app") ? String($0.dropLast(4)) : $0 }
+        .filter { !$0.isEmpty && !$0.contains(",") }
+}
+
+/// The rules split routing adds in front of MATCH: the VPN exceptions first, then everything that goes direct.
+/// Addresses match only connections made to an IP (no-resolve): looking up every name would slow everything down.
+func splitRules(_ s: Settings) -> [String] {
+    guard s.splitEnabled else { return [] }
+    var r = cleanSuffixes(s.split?.vpn).map { "DOMAIN-SUFFIX,\($0),VPN" }
+    r += (homeTLDs(s.homeCountryCode) + cleanSuffixes(s.split?.domains)).map { "DOMAIN-SUFFIX,\($0),DIRECT" }
+    let lists = splitLists(s).filter { FileManager.default.fileExists(atPath: $0.file.path) }
+    r += lists.filter { $0.behavior == "domain" }.map { "RULE-SET,\($0.name),DIRECT" }
+    r += splitApps(s).map { "PROCESS-PATH-REGEX,(?i)/\(NSRegularExpression.escapedPattern(for: $0))\\.app/,DIRECT" }
+    r += lists.filter { $0.behavior == "ipcidr" }.map { "RULE-SET,\($0.name),DIRECT,no-resolve" }
+    return r
+}
+
+/// Downloads the split routing lists that are missing (a country without a site list is skipped: its ccTLD still works).
+func fetchSplitLists(_ s: Settings) {
+    guard s.splitEnabled else { return }
+    try? FileManager.default.createDirectory(at: Paths.rules, withIntermediateDirectories: true)
+    for l in splitLists(s) where !FileManager.default.fileExists(atPath: l.file.path) {
+        guard let url = URL(string: l.url) else { continue }
+        for _ in 1...2 {
+            guard let (data, resp) = try? syncData(URLSession(configuration: .ephemeral), URLRequest(url: url, timeoutInterval: 25)) else { continue }
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if code == 200, !data.isEmpty { try? data.write(to: l.file, options: .atomic) }
+            if code != 0 { break }   // 404: this country has no such list
+        }
+    }
 }
 
 func rungName(_ p: Provider, _ tier: String) -> String { "\(p.name) · \(tier)" }
@@ -136,7 +197,7 @@ func generate(_ s: Settings, secret: String) -> String {
     ipv6: false
     unified-delay: true
     tcp-concurrent: true
-    find-process-mode: off
+    find-process-mode: \(splitApps(s).isEmpty ? "off" : "strict")
     geodata-mode: false
     geo-auto-update: false
     keep-alive-interval: 30
@@ -170,7 +231,9 @@ func generate(_ s: Settings, secret: String) -> String {
         "+.ts.net": [100.100.100.100]
       nameserver: ["https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query"]
       proxy-server-nameserver: ["https://1.1.1.1/dns-query", "https://77.88.8.8/dns-query", "77.88.8.8"]
-      direct-nameserver: ["https://1.1.1.1/dns-query", "77.88.8.8"]
+      direct-nameserver: \(s.splitEnabled && s.homeCountryCode == "RU"
+          ? #"["https://77.88.8.8/dns-query", "77.88.8.8"]  # Yandex: Russian sites get their Russian addresses"#
+          : #"["https://1.1.1.1/dns-query", "77.88.8.8"]"#)
 
     sniffer:
       enable: true
@@ -207,6 +270,23 @@ func generate(_ s: Settings, secret: String) -> String {
               lazy: false
 
         """
+    }
+    let lists = s.splitEnabled ? splitLists(s).filter { FileManager.default.fileExists(atPath: $0.file.path) } : []
+    if !lists.isEmpty {
+        y += "\nrule-providers:\n"
+        for l in lists {
+            y += """
+              \(l.name):
+                type: http
+                behavior: \(l.behavior)
+                format: mrs
+                url: \(q(l.url))
+                path: ./rules/\(l.name).mrs
+                interval: 86400
+                proxy: VPN
+
+            """
+        }
     }
     y += "\nproxy-groups:\n"
     let all = rungs(s)
@@ -257,15 +337,17 @@ func generate(_ s: Settings, secret: String) -> String {
       - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
       - IP-CIDR,169.254.0.0/16,DIRECT,no-resolve
       - IP-CIDR,224.0.0.0/4,DIRECT,no-resolve
-      - MATCH,VPN
 
     """
+    for r in splitRules(s) { y += "  - \(q(r))\n" }
+    y += "  - MATCH,VPN\n"
     return y
 }
 
 func writeConfig(_ s: Settings) throws {
     let fm = FileManager.default
     try fm.createDirectory(at: Paths.providers, withIntermediateDirectories: true)
+    fetchSplitLists(s)
     for p in s.providers where p.isEnabled && cachedNodeNames(p).isEmpty {
         do { try fetchSubscription(p) } catch { FileHandle.standardError.write("warning: \(error)\n".data(using: .utf8)!) }
     }

@@ -44,6 +44,32 @@ services (OpenAI, Anthropic, …) refuse, plus special-purpose nodes. On every R
 post-quantum X25519MLKEM768 key share, as Chrome does; newer Xray servers expect it. The protocols are whatever mihomo
 speaks, including VLESS + REALITY with Vision or XHTTP.
 
+## Split routing
+
+Off by default: everything goes through the VPN. With **split routing** on (the menu item with your country's flag, or
+`lightvpn split on`), your home country's traffic goes out directly, from your real address, and the rest through the
+VPN. That helps with local banks, government sites, delivery and taxi services that refuse foreign addresses, and they
+load faster. "Home" is `homeCountry` in settings.json (default `RU`). What goes direct:
+
+- its top-level domains: `.ru`, `.su` and `.рф` for Russia, the country code elsewhere;
+- its sites on other domains (`vk.com`, `yandex.net`, `ozon.com`, …), from the
+  [meta-rules-dat](https://github.com/MetaCubeX/meta-rules-dat) list `geosite:category-<cc>` (not every country has one);
+- connections to its IP addresses (`geoip:<cc>`; only connections made to an address, so names are not looked up);
+- the apps you list. `split.apps` holds app bundle names: `"Yandex"` matches every process inside `Yandex.app`,
+  helpers included.
+
+```json
+"split": { "enabled": true, "apps": ["Yandex"], "domains": ["example.com"], "vpn": ["example.ru"] }
+```
+
+`domains` adds more direct domains. `vpn` lists domains that always go through the VPN, even when the lists above
+say direct. Direct names resolve through Yandex DNS (for Russia), so sites get their local servers. Direct traffic
+leaves from the core, so the kill switch lets it out. The lists are downloaded by `lightvpn gen`, then refreshed by
+the core daily.
+
+A site that goes direct sees your real address, and your ISP sees which site it is. An app excluded this way can
+still see that a VPN is on.
+
 ## Resilience: the guard and the kill switch
 
 The `com.lightvpn.guard` service (root, `lightvpn guard`) runs every 5 s. It:
@@ -91,7 +117,7 @@ with `touch /tmp/lightvpn-pf-ok`.
   used.
 - ⏸ orange "no VPN": paused.
 
-The menu has Auto, Pin a rung, Check now, Update subscriptions, Pause, the kill switch, Add provider, and
+The menu has Auto, Pin a rung, Check now, Update subscriptions, Pause, the kill switch, split routing, Add provider, and
 Open/Apply settings. The menu follows the system language (English or Russian). For the pictures above, run the icon with
 `LIGHTVPN_SCREENSHOT=1`: providers show as Primary/Backup and the exit IP is masked.
 
@@ -104,6 +130,7 @@ lightvpn remove NAME | move NAME N
 lightvpn use auto | "Backup · near"         automatic (sticky primary) or pin a rung
 lightvpn pause | resume | update | check | gen
 lightvpn killswitch on | off
+lightvpn split on | off                     home country direct, the rest through the VPN
 ```
 
 To change the country order, edit `tiers` in settings.json, then run `lightvpn gen` (or use **Apply settings** in

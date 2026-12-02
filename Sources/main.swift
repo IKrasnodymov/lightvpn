@@ -15,6 +15,7 @@ lightvpn — a tiny VPN on mihomo (the core runs as the LaunchDaemon com.lightvp
   lightvpn use auto|RUNG     pin a rung (e.g. "Backup · near") or go back to automatic order
   lightvpn pause | resume    traffic without the VPN (mode direct) / back through it
   lightvpn killswitch on|off without the VPN no Internet (the guard applies it within 5 s; no sudo needed)
+  lightvpn split on|off      the home country's sites, addresses and apps go direct, the rest through the VPN
   lightvpn update            re-download every subscription now
   lightvpn check             health-check every node now
   lightvpn gen [--no-reload] write config.yaml from settings.json and reload the core
@@ -54,6 +55,7 @@ func printStatus(_ s: Settings) {
     let ms = st.delay.map { $0 > 0 ? "\($0) ms" : "dead" } ?? "untested"
     print("via:    \(st.rung ?? "?")  →  \(st.node ?? "?")  (\(ms))")
     print("pinned: \(s.pinned ?? "no, automatic order")")
+    print("split:  \(s.splitEnabled ? "on: \(s.homeCountryCode) sites and addresses\(splitApps(s).isEmpty ? "" : ", " + splitApps(s).joined(separator: ", ")) go direct" : "off, everything through the VPN")")
     if let e = exitCountry() { print("exit:   \(flag(e.country)) \(e.country) \(e.ip)") } else { print("exit:   unknown (no answer)") }
     print("\nrungs (Auto tries them top down):")
     for r in st.rungs where !r.empty {
@@ -144,6 +146,14 @@ case "killswitch":
     s.killSwitch = args[1] == "on"
     do { try s.save() } catch { die("\(error)") }
     print("kill switch \(args[1]) (the guard applies it within 5 s\(GuardState.read().fresh ? "" : "; the guard is not running now"))")
+case "split":
+    guard args.count >= 2, ["on", "off"].contains(args[1]) else { die("lightvpn split on|off") }
+    var s = loadOrDie()
+    var sp = s.split ?? Split()
+    sp.enabled = args[1] == "on"
+    s.split = sp
+    regen(s)
+    print(args[1] == "on" ? "split on: \(s.homeCountryCode) sites and addresses go direct, the rest through the VPN" : "split off: everything through the VPN")
 case "gen":
     regen(loadOrDie(), reload: !args.contains("--no-reload"))
 case "init":
