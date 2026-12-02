@@ -17,5 +17,6 @@ PL
 launchctl bootout system/com.lightvpn.deadman 2>/dev/null
 launchctl bootstrap system /Library/LaunchDaemons/com.lightvpn.deadman.plist || { echo "dead-man did not start, not touching the guard"; exit 1; }
 launchctl bootout system/com.lightvpn.guard 2>/dev/null
+for i in {1..40}; do launchctl print system/com.lightvpn.guard >/dev/null 2>&1 || break; sleep 0.25; done
 launchctl bootstrap system /Library/LaunchDaemons/com.lightvpn.guard.plist
 echo "guard on; rules go away in ${t}s unless: touch /tmp/lightvpn-pf-ok"
