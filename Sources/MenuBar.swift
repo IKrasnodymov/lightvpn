@@ -72,6 +72,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
     enum Look { case ok, paused, trouble, leak, off }
 
     var look: Look {
+        if !settings.isOn || guardState.off { return .off }
         if !status.running { return guardState.fresh ? .trouble : .off }   // core and guard both stopped: switched off
         if status.mode == "direct" { return .paused }
         if let e = exit, e.country == settings.homeCountryCode { return .leak }
@@ -100,7 +101,8 @@ final class MenuBar: NSObject, NSMenuDelegate {
     }
 
     var headline: String {
-        if !status.running { return guardState.fresh ? L("The VPN core does not answer", "Ядро VPN не отвечает") : L("LightVPN is off (sudo scripts/activate.sh)", "LightVPN выключен (sudo scripts/activate.sh)") }
+        if look == .off { return L("LightVPN is off: the Mac goes out directly, another VPN can be used", "LightVPN выключен: Mac ходит напрямую, можно включить другой VPN") }
+        if !status.running { return L("The VPN core does not answer", "Ядро VPN не отвечает") }
         let ms = status.delay.map { $0 > 0 ? "\($0) \(L("ms", "мс"))" : L("no answer", "не отвечает") } ?? L("checking", "проверяется")
         let country = exit.map { "\(flag($0.country)) \(countryName($0.country))" } ?? L("exit country ?", "страна выхода ?")
         return "\(country) · \(ms)"
@@ -129,6 +131,19 @@ final class MenuBar: NSObject, NSMenuDelegate {
             return i
         }
 
+        if look == .off {
+            info(headline)
+            menu.addItem(.separator())
+            menu.addItem(act(L("Turn LightVPN on", "Включить LightVPN"), #selector(turnOn)))
+            menu.addItem(.separator())
+            menu.addItem(act(L("Add provider…", "Добавить провайдера…"), #selector(addProvider)))
+            menu.addItem(act(L("Set up Android (QR code)…", "Настроить Android (QR-код)…"), #selector(exportAndroid)))
+            menu.addItem(act(L("Open settings", "Открыть настройки"), #selector(openSettings)))
+            menu.addItem(.separator())
+            menu.addItem(act(L("Quit LightVPN", "Выйти из LightVPN"), #selector(quitAll)))
+            menu.addItem(act(L("Uninstall LightVPN…", "Удалить LightVPN…"), #selector(uninstall)))
+            return
+        }
         if look == .paused { info(L("⚠️ Paused: traffic goes without the VPN", "⚠️ Пауза: трафик идёт без VPN")) }
         if look == .leak { info(L("⚠️ The Internet sees \(countryName(settings.homeCountryCode)): the VPN is not used", "⚠️ Интернет видит \(countryName(settings.homeCountryCode)): VPN не используется")) }
         info(headline)
@@ -170,11 +185,9 @@ final class MenuBar: NSObject, NSMenuDelegate {
         menu.addItem(act(L("Open settings", "Открыть настройки"), #selector(openSettings)))
         menu.addItem(act(L("Apply settings", "Применить настройки"), #selector(applySettings)))
         menu.addItem(.separator())
-        menu.addItem(status.running || guardState.fresh
-            ? act(L("Turn LightVPN off…", "Выключить LightVPN…"), #selector(turnOff))
-            : act(L("Turn LightVPN on…", "Включить LightVPN…"), #selector(turnOn)))
+        menu.addItem(act(L("Turn LightVPN off", "Выключить LightVPN"), #selector(turnOff)))
+        menu.addItem(act(L("Quit LightVPN (turn off and close)", "Выйти из LightVPN (выключить и закрыть)"), #selector(quitAll)))
         menu.addItem(act(L("Uninstall LightVPN…", "Удалить LightVPN…"), #selector(uninstall)))
-        menu.addItem(act(L("Hide icon (the VPN keeps running)", "Скрыть значок (VPN продолжит работать)"), #selector(quit)))
     }
 
     func background(_ work: @escaping () throws -> Void) {
@@ -324,7 +337,6 @@ final class MenuBar: NSObject, NSMenuDelegate {
         }
     }
 
-    @objc func quit() { NSApp.terminate(nil) }
 
     /// Runs one of the scripts install.sh put in /usr/local/lightvpn as root; macOS asks for the administrator password.
     /// Returns false when the user cancelled the password dialog.
@@ -347,14 +359,44 @@ final class MenuBar: NSObject, NSMenuDelegate {
         return true
     }
 
-    @objc func turnOff() {
-        guard confirm(L("Turn LightVPN off?", "Выключить LightVPN?"),
-                      L("The core, the guard and the kill switch stop; traffic goes out directly, from your real address. The VPNs LightVPN disconnected come back. On again: “Turn LightVPN on”.",
-                        "Ядро, сторож и kill switch остановятся, трафик пойдёт напрямую, с вашего настоящего адреса. Отключённые LightVPN VPN подключатся обратно. Включить снова — «Включить LightVPN».")) else { return }
-        asAdmin("deactivate.sh")
+    /// On/off is a setting the guard (root) applies within 5 s, so no password. Without a running guard (stopped by
+    /// scripts/deactivate.sh) only root can start or stop the services: then macOS asks for the administrator password.
+    @discardableResult
+    func setOn(_ on: Bool) -> Bool {
+        var s = (try? Settings.load()) ?? settings
+        s.enabled = on
+        do { try s.save() } catch { alert(L("Failed", "Не получилось"), "\(error)"); return false }
+        settings = s
+        if !guardState.fresh, !asAdmin(on ? "activate.sh" : "deactivate.sh") {
+            s.enabled = !on; try? s.save(); settings = s     // password dialog cancelled
+            return false
+        }
+        exitAt = .distantPast
+        draw()
+        refresh()
+        return true
     }
 
-    @objc func turnOn() { asAdmin("activate.sh") }
+    @objc func turnOff() {
+        guard confirm(L("Turn LightVPN off?", "Выключить LightVPN?"),
+                      L("The tunnel, the kill switch and the DNS catching stop: traffic goes out directly, from your real address, and another VPN can be used. LightVPN stays off after a restart; on again from this menu.",
+                        "Туннель, kill switch и перехват DNS остановятся: трафик пойдёт напрямую, с вашего настоящего адреса, и можно включить другой VPN. После перезагрузки LightVPN останется выключенным; включить снова — из этого меню.")) else { return }
+        setOn(false)
+    }
+
+    @objc func turnOn() { setOn(true) }
+
+    /// Off, and the icon closes and stops starting at login. Opening LightVPN from Applications brings the icon back.
+    @objc func quitAll() {
+        if settings.isOn {
+            guard confirm(L("Quit LightVPN?", "Выйти из LightVPN?"),
+                          L("LightVPN turns off and the icon closes; it will not start at login. To bring it back, open LightVPN from Applications or Launchpad.",
+                            "LightVPN выключится, значок закроется и не будет запускаться при входе. Вернуть — откройте LightVPN из Программ или Launchpad.")) else { return }
+            guard setOn(false) else { return }
+        }
+        run("/bin/launchctl", ["disable", "gui/\(getuid())/com.lightvpn.menubar"])
+        NSApp.terminate(nil)     // exit 0: KeepAlive does not bring it back
+    }
 
     @objc func uninstall() {
         guard confirm(L("Uninstall LightVPN?", "Удалить LightVPN?"),
@@ -378,7 +420,21 @@ final class MenuBar: NSObject, NSMenuDelegate {
 
 var menuBar: MenuBar?
 
-func runMenuBar() -> Never {
+/// Opened from Finder or Launchpad rather than by launchd: hand the icon to the LaunchAgent (so it starts at login
+/// again after "Quit") and let this copy go. False when there is no agent to hand it to.
+func handOffToLaunchd() -> Bool {
+    guard ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] != "com.lightvpn.menubar" else { return false }
+    let plist = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents/com.lightvpn.menubar.plist").path
+    guard FileManager.default.fileExists(atPath: plist) else { return false }
+    let job = "gui/\(getuid())/com.lightvpn.menubar"
+    run("/bin/launchctl", ["enable", job])
+    if run("/bin/launchctl", ["print", job]).code != 0 { run("/bin/launchctl", ["bootstrap", "gui/\(getuid())", plist]) }
+    else { run("/bin/launchctl", ["kickstart", job]) }
+    return run("/bin/launchctl", ["print", job]).code == 0
+}
+
+func runMenuBar(handOff: Bool = false) -> Never {
+    if handOff, handOffToLaunchd() { exit(0) }
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
     menuBar = MenuBar()

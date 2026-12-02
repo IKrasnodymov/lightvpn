@@ -34,17 +34,21 @@ as_user /Applications/LightVPN.app/Contents/MacOS/lightvpn init
 as_user mkdir -p $uhome/Library/LaunchAgents
 as_user cp $src/launchd/com.lightvpn.menubar.plist $uhome/Library/LaunchAgents/
 launchctl bootout gui/$uid/com.lightvpn.menubar 2>/dev/null && sleep 1 || true
+launchctl enable gui/$uid/com.lightvpn.menubar      # "Quit LightVPN" disables it
 launchctl bootstrap gui/$uid $uhome/Library/LaunchAgents/com.lightvpn.menubar.plist || true
 
-if [[ "${1:-}" == --start ]] || launchctl print system/com.lightvpn.core >/dev/null 2>&1; then
-  # (re)start both so they run the new binaries; the guard keeps the kill switch rules loaded meanwhile
-  for d in guard core; do
+# (re)start what runs so it runs the new binaries (with LightVPN switched off only the guard runs); --start: both
+started=""
+for d in guard core; do
+  if [[ "${1:-}" == --start ]] || launchctl print system/com.lightvpn.$d >/dev/null 2>&1; then
+    [[ "${1:-}" == --start ]] && launchctl enable system/com.lightvpn.$d
     launchctl bootout system/com.lightvpn.$d 2>/dev/null || true
     # bootout returns before the job is gone; bootstrapping too early fails with "5: Input/output error"
     for i in {1..40}; do launchctl print system/com.lightvpn.$d >/dev/null 2>&1 || break; sleep 0.25; done
     for i in 1 2 3 4 5; do launchctl bootstrap system /Library/LaunchDaemons/com.lightvpn.$d.plist 2>/dev/null && break; sleep 1; done
     launchctl print system/com.lightvpn.$d >/dev/null 2>&1 || echo "!! com.lightvpn.$d did not start: sudo launchctl bootstrap system /Library/LaunchDaemons/com.lightvpn.$d.plist"
-  done
-  echo "core and guard (re)started"
-fi
+    started+=" $d"
+  fi
+done
+[[ -n $started ]] && echo "(re)started:$started"
 echo "installed for $user; settings: $home/settings.json"

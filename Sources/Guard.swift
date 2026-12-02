@@ -115,20 +115,69 @@ final class Guard {
     var note = ""
     var lastSteer = Date.distantPast
     var primaryFails = 0, primaryOKs = 0
+    /// LightVPN switched off: the core is stopped and kept from starting (see Settings.enabled).
+    var off = false
 
     init() { settings = (try? Settings.load()) ?? .default }
 
     func loop() -> Never {
-        glog("guard started (kill switch \(settings.killSwitchEnabled ? "on" : "off"))")
+        glog("guard started (\(settings.isOn ? "kill switch \(settings.killSwitchEnabled ? "on" : "off")" : "LightVPN off"))")
+        // the core not loaded at start (scripts/deactivate.sh, or a boot after switching off): on means start it
+        off = !coreLoaded()
         while true {
             autoreleasepool {
                 settings = (try? Settings.load()) ?? settings
-                killSwitch()
-                watchCore()
+                if settings.isOn {
+                    if off { switchOn() }
+                    killSwitch()
+                    watchCore()
+                } else {
+                    switchOff()
+                }
                 writeState()
             }
             sleep(5)
         }
+    }
+
+    // MARK: on / off
+
+    let coreJob = "system/com.lightvpn.core"
+
+    func coreLoaded() -> Bool { run("/bin/launchctl", ["print", coreJob]).code == 0 }
+
+    /// Off: no kill switch, no core (so no tunnel and no DNS catching), the network's own DNS back. `launchctl disable`
+    /// keeps launchd from starting the core at boot. Checked every round: anything that starts the core again is undone.
+    func switchOff() {
+        if !appliedRules.isEmpty || killSwitchOn || !off {
+            run("/sbin/pfctl", ["-a", anchor, "-F", "rules"])
+            appliedRules = ""; killSwitchOn = false
+        }
+        if !off || coreLoaded() {
+            glog("LightVPN off (settings): core stopped, kill switch off, DNS given back")
+            run("/bin/launchctl", ["disable", coreJob])
+            run("/bin/launchctl", ["bootout", coreJob], timeout: 20)
+            for _ in 0..<40 { if !coreLoaded() { break }; usleep(250_000) }
+            let r = run("/bin/zsh", ["/usr/local/lightvpn/restore-dns.sh"], timeout: 60)
+            if r.code != 0 { glog("restore-dns.sh failed (\(r.code)): \(r.out.prefix(300))") }
+        }
+        off = true
+        note = "LightVPN off"
+    }
+
+    func switchOn() {
+        glog("LightVPN on (settings): starting the core")
+        run("/bin/launchctl", ["enable", coreJob])
+        for _ in 0..<5 {
+            run("/bin/launchctl", ["bootstrap", "system", "/Library/LaunchDaemons/com.lightvpn.core.plist"], timeout: 20)
+            if coreLoaded() { break }
+            sleep(1)
+        }
+        off = false
+        note = ""
+        apiFails = 0; routeFails = 0; probeFails = 0
+        lastRestart = Date()        // give it a moment before the watchdog may restart it
+        lastAnchorCheck = .distantPast
     }
 
     // MARK: kill switch
@@ -330,6 +379,7 @@ final class Guard {
             "lastProbeOK": lastProbeOK.map { iso.string(from: $0) } ?? "",
             "restarts": restarts,
             "note": note,
+            "off": off,
         ]
         try? FileManager.default.createDirectory(at: stateDir, withIntermediateDirectories: true)
         if let d = try? JSONSerialization.data(withJSONObject: st) {
@@ -342,12 +392,14 @@ struct GuardState {
     var killSwitch = false
     var note = ""
     var fresh = false
+    var off = false
     static func read() -> GuardState {
         guard let d = try? Data(contentsOf: URL(fileURLWithPath: "/var/run/lightvpn/state.json")),
               let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return GuardState() }
         var g = GuardState()
         g.killSwitch = j["killSwitch"] as? Bool ?? false
         g.note = j["note"] as? String ?? ""
+        g.off = j["off"] as? Bool ?? false
         if let u = j["updated"] as? String, let t = ISO8601DateFormatter().date(from: u) { g.fresh = Date().timeIntervalSince(t) < 30 }
         return g
     }

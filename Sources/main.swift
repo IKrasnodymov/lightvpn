@@ -13,6 +13,8 @@ lightvpn — a tiny VPN on mihomo (the core runs as the LaunchDaemon com.lightvp
   lightvpn remove NAME       drop a provider
   lightvpn move NAME N       put a provider at place N
   lightvpn use auto|RUNG     pin a rung (e.g. "Backup · near") or go back to automatic order
+  lightvpn off | on          switch LightVPN off (no tunnel, kill switch or DNS catching; stays off after a
+                             restart, another VPN can run) or on again; the guard applies it within 5 s
   lightvpn pause | resume    traffic without the VPN (mode direct) / back through it
   lightvpn killswitch on|off without the VPN no Internet (the guard applies it within 5 s; no sudo needed)
   lightvpn split on|off      the home country's sites, addresses and apps go direct, the rest through the VPN
@@ -69,14 +71,18 @@ func printStatus(_ s: Settings) {
     }
 }
 
-let args = Array(CommandLine.arguments.dropFirst())
+let args = Array(CommandLine.arguments.dropFirst()).filter { !$0.hasPrefix("-psn") }
 let cmd = args.first ?? "menubar"
 
 switch cmd {
 case "menubar":
-    runMenuBar()
+    runMenuBar(handOff: args.isEmpty)     // no arguments: opened as an app from Finder or Launchpad
 case "status":
     let g = GuardState.read()
+    if !loadOrDie().isOn {
+        print("LightVPN: OFF (no tunnel, no kill switch; lightvpn on)\(g.fresh ? "" : "\nguard: not running")")
+        exit(0)
+    }
     print(g.fresh ? (g.killSwitch ? "kill switch: on (no Internet without the VPN)" : "kill switch: OFF") : "guard: not running")
     if g.fresh, !g.note.isEmpty { print("guard: \(g.note)") }
     printStatus(loadOrDie())
@@ -151,6 +157,14 @@ case "killswitch":
     s.killSwitch = args[1] == "on"
     do { try s.save() } catch { die("\(error)") }
     print("kill switch \(args[1]) (the guard applies it within 5 s\(GuardState.read().fresh ? "" : "; the guard is not running now"))")
+case "off", "on":
+    var s = loadOrDie()
+    s.enabled = cmd == "on"
+    do { try s.save() } catch { die("\(error)") }
+    let g = GuardState.read()
+    print(cmd == "on" ? "LightVPN on" : "LightVPN off: no tunnel, no kill switch, the network's own DNS; stays off after a restart")
+    if !g.fresh { print("the guard is not running, so nothing changes until: sudo scripts/\(cmd == "on" ? "activate" : "deactivate").sh") }
+    else { print("(the guard applies it within 5 s)") }
 case "split":
     guard args.count >= 2, ["on", "off"].contains(args[1]) else { die("lightvpn split on|off") }
     var s = loadOrDie()

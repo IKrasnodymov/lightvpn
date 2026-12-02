@@ -57,6 +57,10 @@ struct Settings: Codable {
     var split: Split? = nil
     var splitEnabled: Bool { split?.enabled ?? false }
     var killSwitchEnabled: Bool { killSwitch ?? true }
+    /// false: LightVPN is switched off (menu or `lightvpn off`). The guard stops the core, its tunnel and the kill
+    /// switch, gives the DNS back and keeps the core from starting at boot, so another VPN can run. Default on.
+    var enabled: Bool? = nil
+    var isOn: Bool { enabled ?? true }
     var pqKeyShareEnabled: Bool { pqKeyShare ?? true }
 
     static let `default` = Settings(

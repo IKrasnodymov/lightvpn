@@ -146,7 +146,7 @@ with `touch /tmp/lightvpn-pf-ok`.
 - ⏸ orange "no VPN": paused.
 
 The menu has Auto, Pin a rung, Check now, Update subscriptions, Pause, the kill switch, split routing, Add provider, Set up Android,
-Open/Apply settings, Turn LightVPN off/on and Uninstall. The menu follows the system language (English or Russian). For the pictures above, run the icon with
+Open/Apply settings, Turn off/on, Quit and Uninstall. The menu follows the system language (English or Russian). For the pictures above, run the icon with
 `LIGHTVPN_SCREENSHOT=1`: providers show as Primary/Backup and the exit IP is masked.
 
 ## CLI
@@ -156,6 +156,7 @@ lightvpn status                    where the traffic goes, rung delays, exit cou
 lightvpn add NAME URL [--direct] [--at N]   new provider (--direct: fetch its subscription without the VPN)
 lightvpn remove NAME | move NAME N
 lightvpn use auto | "Backup · near"         automatic (sticky primary) or pin a rung
+lightvpn off | on                           switch LightVPN off (another VPN can run) / on; stays across restarts
 lightvpn pause | resume | update | check | gen
 lightvpn killswitch on | off
 lightvpn split on | off                     home country direct, the rest through the VPN
@@ -178,10 +179,21 @@ sudo scripts/activate.sh         # on: other VPNs disconnect (Tailscale stays), 
 sudo scripts/deactivate.sh       # off: core and guard stop, DNS restored, the disconnected VPNs reconnect
 ```
 
-To turn it off, use the menu's **Turn LightVPN off…**; to remove it, use **Uninstall LightVPN…**. Both ask for the
-administrator password, since the core and the guard are system services: dragging the app to the Trash does not
-remove them. From a terminal: `sudo scripts/deactivate.sh`, or `sudo scripts/uninstall.sh [--purge]`
-(`--purge` also deletes the settings). Uninstalling restores the network's DNS.
+### Off, quit, uninstall
+
+The menu has three ways out:
+
+- **Turn LightVPN off** (or `lightvpn off`): the tunnel, the kill switch and the DNS catching stop, and the network
+  gets its own DNS back. The Mac goes out directly, and another VPN app can run. LightVPN stays off after a restart.
+  **Turn LightVPN on** (or `lightvpn on`) brings it back. The guard applies either within 5 s, so no password is
+  needed; it stays running, idle.
+- **Quit LightVPN**: off, and the icon closes and no longer starts at login. Open LightVPN from Applications or
+  Launchpad to get the icon back.
+- **Uninstall LightVPN…** (administrator password): removes the services, the app and the kill switch, and restores
+  the DNS. Dragging the app to the Trash does not do it: the core and the guard are system services. The settings
+  (subscriptions) stay; `sudo scripts/uninstall.sh --purge` deletes them too.
+
+From a terminal, `sudo scripts/deactivate.sh` also stops the guard; `sudo scripts/activate.sh` starts everything again.
 
 ### Where things are
 
