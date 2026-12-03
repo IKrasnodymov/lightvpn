@@ -3,8 +3,9 @@ import CoreImage
 import Network
 
 // The Android profile: the same providers, country ladder, exclusions and split routing as this Mac, as a mihomo
-// config for Clash Meta for Android or FlClash. The phone's client brings its own VPN and kill switch (Android's
-// "Always-on VPN" + "Block connections without VPN"); there is no guard, so the primary rung is not sticky there.
+// config for LightVPN for Android (a Clash Meta for Android fork), CMFA or FlClash. The phone's client brings its own
+// VPN and kill switch (Android's "Always-on VPN" + "Block connections without VPN"). LightVPN for Android keeps the
+// primary rung sticky itself; the other clients do not.
 // The profile holds the subscription links: it goes to the phone over the local network, never through a cloud.
 
 func androidProfile(_ s: Settings) -> Data {
@@ -32,6 +33,10 @@ func lanAddress() -> String? {
 /// Not one-shot: a QR scanner may open the link once to preview it before the browser or the client does.
 final class ProfileServer {
     private(set) var url = ""
+    /// The same link for the LightVPN Android app: the phone's camera opens the app, and it imports the profile.
+    var appLink: String {
+        "lightvpn://install-config?name=LightVPN&url=" + (url.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? url)
+    }
     private let listener: NWListener
     private let body: Data
     private let path: String

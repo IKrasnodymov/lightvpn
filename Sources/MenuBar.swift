@@ -265,19 +265,19 @@ final class MenuBar: NSObject, NSMenuDelegate {
                 let a = NSAlert()
                 a.messageText = L("Set up Android", "Настройка Android")
                 a.informativeText = L("""
-                    With the phone on the same network, scan the code. In Clash Meta for Android: Profiles → + → URL, paste \
-                    the link; or open it in the browser and import the downloaded file (FlClash takes it too). Then turn on \
-                    Always-on VPN and Block connections without VPN in Android's VPN settings.
+                    With the phone on the same network and the LightVPN app installed, scan the code with the camera: \
+                    LightVPN opens, tap Save. Another client (Clash Meta for Android, FlClash): add the link below as a URL \
+                    profile. Then turn on Always-on VPN and Block connections without VPN in Android's VPN settings.
 
                     The link works while this window is open. It carries your subscription links: do not post it anywhere.
                     """, """
-                    Телефон в той же сети: отсканируйте код. В Clash Meta for Android: Профили → + → URL, вставьте ссылку; \
-                    или откройте её в браузере и импортируйте скачанный файл (FlClash тоже его берёт). Потом в настройках VPN \
-                    Android включите «Постоянный VPN» и «Блокировать соединения без VPN».
+                    Телефон в той же сети, на нём стоит LightVPN: отсканируйте код камерой, откроется LightVPN, нажмите \
+                    «Сохранить». Другой клиент (Clash Meta for Android, FlClash): добавьте ссылку ниже как профиль по URL. \
+                    Потом в настройках VPN Android включите «Постоянный VPN» и «Блокировать соединения без VPN».
 
                     Ссылка работает, пока открыто это окно. В ней ваши подписки: никуда её не публикуйте.
                     """)
-                let image = NSImageView(image: qrNSImage(srv.url) ?? NSImage())
+                let image = NSImageView(image: qrNSImage(srv.appLink) ?? NSImage())
                 image.frame = NSRect(x: 20, y: 44, width: 260, height: 260)
                 let link = NSTextField(wrappingLabelWithString: srv.url)
                 link.isSelectable = true

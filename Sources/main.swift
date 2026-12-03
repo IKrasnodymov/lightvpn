@@ -21,8 +21,9 @@ lightvpn — a tiny VPN on mihomo (the core runs as the LaunchDaemon com.lightvp
   lightvpn export android [FILE]
                              the same setup as a profile for Clash Meta for Android / FlClash (default FILE:
                              android.yaml next to settings.json; it holds the subscription links)
-  lightvpn export android --qr
-                             serve it on the local network for 10 min and print a QR code for the phone
+  lightvpn export android --qr [--cmfa]
+                             serve it on the local network for 10 min and print a QR code that opens the LightVPN
+                             Android app (--cmfa: a plain link for Clash Meta for Android / FlClash)
   lightvpn update            re-download every subscription now
   lightvpn check             health-check every node now
   lightvpn gen [--no-reload] write config.yaml from settings.json and reload the core
@@ -183,14 +184,18 @@ case "export":
         do {
             let srv = try ProfileServer(body: androidProfile(s), host: host)
             srv.onDownload = { print("downloaded by \($0)") }
-            print(qrTerminal(srv.url))
+            let other = args.contains("--cmfa")
+            print(qrTerminal(other ? srv.url : srv.appLink))
             print(srv.url)
-            print("""
-
+            print("")
+            print(other ? """
             Phone on the same network: scan the code, then in Clash Meta for Android: Profiles → + → URL (paste the link),
             or open it in the browser and import the downloaded lightvpn.yaml as a file. FlClash takes the same.
-            Serving for 10 min, Ctrl-C stops it. The link carries your subscription links: do not post it anywhere.
+            """ : """
+            Phone on the same network, with the LightVPN app: scan the code with the camera, LightVPN opens, tap Save.
+            Another client (Clash Meta for Android, FlClash): run with --cmfa, or paste the link above as a URL profile.
             """)
+            print("Serving for 10 min, Ctrl-C stops it. The link carries your subscription links: do not post it anywhere.")
             DispatchQueue.main.asyncAfter(deadline: .now() + 600) { exit(0) }
             dispatchMain()
         } catch { die("\(error)") }
